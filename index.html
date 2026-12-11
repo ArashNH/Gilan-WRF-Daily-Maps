@@ -1,0 +1,181 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>WRF forecast maps, Gilan</title>
+<style>
+:root{color-scheme:light dark;--bg:#eef2f5;--panel:#fff;--ink:#14202b;--mute:#586877;--line:#d2dbe3;--acc:#0a6c8f;--on-acc:#fff}
+@media (prefers-color-scheme:dark){:root{--bg:#0e1419;--panel:#151d24;--ink:#e4ebf0;--mute:#93a3b0;--line:#2a3743;--acc:#52b8d9;--on-acc:#062431}}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,"Helvetica Neue",Arial,sans-serif}
+a{color:var(--acc)}
+h1{font-size:1.2rem;margin:0 auto 0 0}
+h2{font-size:1.1rem;margin:0 auto 0 0}
+h3{font-size:.95rem;margin:1.2rem 0 .4rem}
+button,select{font:inherit;color:inherit;background:var(--panel);border:1px solid var(--line);border-radius:4px;padding:4px 10px;cursor:pointer}
+button:hover:not(:disabled),select:hover{border-color:var(--acc)}
+button:disabled{opacity:.45;cursor:default}
+:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+header{display:flex;flex-wrap:wrap;align-items:center;gap:8px 18px;padding:12px 20px;background:var(--panel);border-bottom:1px solid var(--line)}
+#wrap{display:grid;grid-template-columns:minmax(140px,220px) minmax(0,1fr);gap:18px;max-width:1500px;margin:0 auto;padding:18px 20px}
+#params{display:flex;flex-direction:column;gap:2px;position:sticky;top:10px;align-self:start;max-height:calc(100vh - 20px);overflow:auto}
+#params button{display:flex;justify-content:space-between;gap:8px;text-align:left;border-color:transparent;background:transparent}
+#params button[aria-current=true]{background:var(--acc);color:var(--on-acc)}
+#params small{opacity:.75;font-variant-numeric:tabular-nums}
+#view{background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:16px;min-width:0}
+#bar{display:flex;flex-wrap:wrap;align-items:center;gap:8px 16px;margin-bottom:12px}
+#tabs button[aria-pressed=true]{background:var(--acc);border-color:var(--acc);color:var(--on-acc)}
+#img{display:block;max-width:100%;height:auto;margin:0 auto}
+#ctl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px}
+#sl{flex:1;min-width:140px;accent-color:var(--acc)}
+#cap{font-variant-numeric:tabular-nums;color:var(--mute)}
+ul{padding-left:1.2rem;margin:.3rem 0}
+li{margin:.25rem 0}
+.tbl{overflow:auto;max-height:420px;border:1px solid var(--line)}
+table{border-collapse:collapse;font-size:.85rem;font-variant-numeric:tabular-nums}
+th,td{padding:3px 10px;border-bottom:1px solid var(--line);white-space:nowrap;text-align:left}
+th{position:sticky;top:0;background:var(--panel)}
+footer{max-width:1500px;margin:0 auto;padding:0 20px 24px;color:var(--mute);font-size:.85rem}
+@media (max-width:820px){#wrap{grid-template-columns:minmax(0,1fr)}#params{position:static;flex-direction:row;flex-wrap:wrap;max-height:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>WRF forecast maps, Gilan</h1>
+  <label>Run <select id="run"></select></label>
+  <a href="https://github.com/ArashNH/Gilan-WRF-Daily-Maps">Repository</a>
+</header>
+<div id="wrap">
+  <nav id="params" aria-label="Parameters"></nav>
+  <main id="view">
+    <div id="bar">
+      <h2 id="gname"></h2>
+      <div id="tabs" role="group" aria-label="Display">
+        <button id="tgif">Animation</button><button id="tpng">Frames</button>
+      </div>
+    </div>
+    <img id="img" alt="" hidden>
+    <div id="ctl" hidden>
+      <button id="prev" aria-label="Previous frame">Prev</button>
+      <button id="play">Play</button>
+      <button id="next" aria-label="Next frame">Next</button>
+      <input id="sl" type="range" min="0" value="0" aria-label="Frame">
+      <span id="cap"></span>
+      <select id="spd" aria-label="Speed"><option value="1000">Slow</option><option value="500" selected>Normal</option><option value="200">Fast</option></select>
+    </div>
+    <div id="files"></div>
+    <div id="csv"></div>
+  </main>
+</div>
+<footer>Experimental model output, not an official forecast. Data updated <span id="gen"></span>.</footer>
+<script>
+const $=s=>document.querySelector(s);
+const enc=p=>p.split('/').map(encodeURIComponent).join('/');
+const esc=s=>s.replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+let D,run,grp,mode,fr=[],ix=0,tm=null;
+const url=(g,n)=>enc(['runs',run.id,g.dir,n].filter(Boolean).join('/'));
+
+fetch('runs.json?'+Date.now()).then(r=>r.json()).then(d=>{D=d;init()})
+  .catch(e=>{$('#view').textContent='Could not load runs.json ('+e+')'});
+
+function init(){
+  $('#gen').textContent=D.generated;
+  const sel=$('#run');
+  D.runs.forEach((r,i)=>sel.add(new Option(r.label,i)));
+  sel.onchange=()=>setRun(+sel.value,grp&&grp.dir);
+  $('#tgif').onclick=()=>setMode('gif');
+  $('#tpng').onclick=()=>setMode('png');
+  $('#prev').onclick=()=>{stop();show(ix-1)};
+  $('#next').onclick=()=>{stop();show(ix+1)};
+  $('#play').onclick=play;
+  $('#sl').oninput=e=>{stop();show(+e.target.value)};
+  $('#spd').onchange=()=>{if(tm){stop();play()}};
+  $('#files').onclick=preview;
+  addEventListener('keydown',e=>{
+    if(mode!=='png'||/INPUT|SELECT|TEXTAREA/.test(e.target.tagName))return;
+    if(e.key==='ArrowRight'){stop();show(ix+1)}else if(e.key==='ArrowLeft'){stop();show(ix-1)}
+  });
+  addEventListener('hashchange',fromHash);
+  fromHash();
+}
+function fromHash(){
+  const h=new URLSearchParams(location.hash.slice(1));
+  setRun(Math.max(0,D.runs.findIndex(r=>r.id===h.get('run'))),h.get('g'));
+}
+function setRun(i,gd){
+  stop(); run=D.runs[i]; $('#run').value=i;
+  const nav=$('#params'); nav.innerHTML='';
+  run.groups.forEach(g=>{
+    const b=document.createElement('button');
+    b.innerHTML='<span>'+esc(g.name)+'</span><small>'+(g.png.length||'')+'</small>';
+    b.onclick=()=>setGroup(g); g.btn=b; nav.appendChild(b);
+  });
+  setGroup(run.groups.find(g=>g.dir===gd)||run.groups.find(g=>g.png.length||g.gif.length)||run.groups[0]);
+}
+function setGroup(g){
+  stop(); grp=g;
+  run.groups.forEach(x=>x.btn.setAttribute('aria-current',x===g));
+  $('#gname').textContent=g.name;
+  fr=g.png.map(n=>url(g,n)); $('#sl').max=Math.max(0,fr.length-1);
+  $('#tgif').disabled=!g.gif.length; $('#tpng').disabled=!g.png.length;
+  listFiles(); $('#csv').innerHTML='';
+  if(g.gif.length||g.png.length){setMode(g.gif.length?'gif':'png')}
+  else{mode=null;$('#img').hidden=true;$('#ctl').hidden=true;$('#tgif').setAttribute('aria-pressed',false);$('#tpng').setAttribute('aria-pressed',false);hash()}
+}
+function setMode(m){
+  stop(); mode=m;
+  $('#tgif').setAttribute('aria-pressed',m==='gif'); $('#tpng').setAttribute('aria-pressed',m==='png');
+  $('#img').hidden=false; $('#ctl').hidden=m!=='png';
+  if(m==='gif'){$('#img').alt=grp.name+' animation';$('#img').src=url(grp,grp.gif[0])}
+  else{fr.forEach(u=>{new Image().src=u});$('#img').alt=grp.name;show(0)}
+  hash();
+}
+function show(i){
+  ix=(i+fr.length)%fr.length; $('#img').src=fr[ix]; $('#sl').value=ix;
+  $('#cap').textContent=grp.png[ix].replace(/\.png$/i,'')+'  ('+(ix+1)+'/'+fr.length+')';
+}
+function play(){if(tm){stop();return} $('#play').textContent='Pause'; tm=setInterval(()=>show(ix+1),+$('#spd').value)}
+function stop(){if(tm){clearInterval(tm);tm=null} $('#play').textContent='Play'}
+function hash(){history.replaceState(null,'','#'+new URLSearchParams({run:run.id,g:grp.dir}))}
+function listFiles(){
+  const g=grp, li=[];
+  const a=(n,extra)=>'<li><a href="'+url(g,n)+'" download>'+esc(n)+'</a>'+(extra||'')+'</li>';
+  g.gif.forEach(n=>li.push(a(n)));
+  g.csv.forEach(n=>li.push(a(n,' <button data-csv="'+esc(n)+'">Preview</button>')));
+  g.other.forEach(n=>li.push(a(n)));
+  const gh='https://github.com/ArashNH/Gilan-WRF-Daily-Maps/tree/main/runs/'+run.id+(g.dir?'/'+g.dir:'');
+  $('#files').innerHTML=(li.length?'<h3>Files</h3><ul>'+li.join('')+'</ul>':'')+'<p><a href="'+encodeURI(gh)+'">Browse this folder on GitHub</a></p>';
+}
+async function preview(e){
+  const n=e.target.dataset&&e.target.dataset.csv; if(!n)return;
+  const box=$('#csv'); box.textContent='Loading '+n+'...';
+  try{
+    const r=await fetch(url(grp,n)); if(!r.ok)throw new Error(r.status);
+    box.innerHTML='<h3>'+esc(n)+'</h3>'+table(parse(await r.text()));
+  }catch(err){box.textContent='Could not load '+n+' ('+err+')'}
+}
+function parse(t){
+  t=t.replace(/^\uFEFF/,''); const first=t.split('\n')[0];
+  const d=[',',';','\t'].reduce((a,c)=>first.split(c).length>first.split(a).length?c:a,',');
+  const rows=[]; let r=[],f='',q=false;
+  for(let i=0;i<t.length;i++){const c=t[i];
+    if(q){if(c==='"'){if(t[i+1]==='"'){f+='"';i++}else q=false}else f+=c}
+    else if(c==='"')q=true;
+    else if(c===d){r.push(f);f=''}
+    else if(c==='\n'){r.push(f);rows.push(r);r=[];f=''}
+    else if(c!=='\r')f+=c;
+  }
+  if(f||r.length){r.push(f);rows.push(r)}
+  return rows;
+}
+function table(rows){
+  const N=300, head=rows[0]||[], body=rows.slice(1,N+1);
+  return '<div class="tbl"><table><thead><tr>'+head.map(h=>'<th>'+esc(h)+'</th>').join('')+'</tr></thead><tbody>'
+    +body.map(r=>'<tr>'+r.map(c=>'<td>'+esc(c)+'</td>').join('')+'</tr>').join('')+'</tbody></table></div>'
+    +(rows.length>N+1?'<p>Showing the first '+N+' of '+(rows.length-1)+' rows. Download the file for the rest.</p>':'');
+}
+</script>
+</body>
+</html>
